@@ -1,6 +1,7 @@
 require_relative "../helpers"
 
 require "json_pointer"
+require "tmpdir"
 
 class InteragentRenderTest < Minitest::Test
   def test_render_for_valid_schema
@@ -29,6 +30,56 @@ class InteragentRenderTest < Minitest::Test
 
     assert_match(/\*\*options\/\[OPTION1\]\.type\*\*/, markdown)
     assert_match(/\*\*options\/\[OPTION2\]\.type\*\*/, markdown)
+  end
+
+  def test_nested_attribute_keeps_its_resource_link_when_rows_are_sorted
+    pointer("#/definitions/app")["properties"] = {
+      "owner" => {
+        "type" => ["object", "null"],
+        "properties" => { "name" => { "$ref" => "#/definitions/config-var/definitions/name" } },
+      },
+      "owner-id" => { "type" => "string" },
+    }
+
+    markdown = render
+    assert_includes markdown, "| **[owner:name](#resource-config-var)** |"
+    assert_includes markdown, "| **owner-id** |"
+    assert_includes markdown, "| **[owner](#resource-config-var)** |"
+  end
+
+  def test_custom_resource_template_can_still_read_separate_references_and_four_field_attributes
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "schemata.md.erb"), <<~ERB)
+        <% Prmd::Template.render('schemata/helper.erb', options[:template], {}) %>
+        <% props = schemata.fetch('properties') %>
+        <%= resource %>:<%= extract_attributes(schema, props).map(&:length).uniq.join %>:<%= extract_schemata_refs(schema, props).length %>
+      ERB
+      markdown = Prmd.render(Prmd::Schema.new(data), template: dir, doc: {})
+      assert_match(/config-var:4:[1-9]/, markdown)
+    end
+  end
+
+  def test_bundled_resource_template_accepts_an_older_custom_helper
+    data["properties"].delete("config-var")
+    pointer("#/definitions/app")["links"] = []
+    pointer("#/definitions/app")["properties"] = { "owner" => { "type" => "string" } }
+
+    Dir.mktmpdir do |dir|
+      Dir.mkdir(File.join(dir, "schemata"))
+      File.write(File.join(dir, "schemata/helper.erb"), <<~ERB)
+        <%
+          def extract_attributes(schema, properties)
+            [["custom", "string", "", "example"]]
+          end
+
+          def extract_schemata_refs(schema, properties)
+            ["#/definitions/config-var/definitions/name"]
+          end
+        %>
+      ERB
+      markdown = Prmd.render(Prmd::Schema.new(data), template: dir, doc: {})
+      assert_includes markdown, "| **[custom](#resource-config-var)** |"
+    end
   end
 
   def test_render_for_toc

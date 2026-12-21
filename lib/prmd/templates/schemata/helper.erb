@@ -1,17 +1,18 @@
 <%-
   def extract_attributes(schema, properties)
+    rows = attribute_rows(schema, properties)
+    yield rows.map(&:last) if block_given?
+    rows.map { |row| row.first(4) }
+  end
+
+  def attribute_rows(schema, properties)
     attributes = []
 
     _, properties = schema.dereference(properties)
 
     properties.each do |key, value|
-      # found a reference to another element:
-      _, value = schema.dereference(value)
-
-      # include top level reference to nested things, when top level is nullable
-      if value.has_key?('type') && value['type'].include?('null') && (value.has_key?('items') || value.has_key?('properties'))
-        attributes << build_attribute(schema, key, value)
-      end
+      ref, value = schema.dereference(value)
+      rows = []
 
       if value.has_key?('anyOf')
         descriptions = []
@@ -35,50 +36,58 @@
         end
 
         example = [*examples].map { |e| "`#{e.to_json}`" }.join(" or ")
-        attributes << [key, "string", description, example]
+        rows << [key, "string", description, example, ref]
 
       # found a nested object
       elsif value['properties']
-        nested = extract_attributes(schema, value['properties'])
+        nested = attribute_rows(schema, value['properties'])
         nested.each do |attribute|
           attribute[0] = "#{key}:#{attribute[0]}"
         end
-        attributes.concat(nested)
+        rows.concat(nested)
 
       elsif array_with_nested_objects?(value['items'])
         if value['items']['properties']
-          nested = extract_attributes(schema, value['items']['properties'])
+          nested = attribute_rows(schema, value['items']['properties'])
           nested.each do |attribute|
             attribute[0] = "#{key}/#{attribute[0]}"
           end
-          attributes.concat(nested)
+          rows.concat(nested)
         end
         if value['items']['oneOf']
           value['items']['oneOf'].each_with_index do |oneof, index|
-          ref,  oneof_definition = schema.dereference(oneof)
-          oneof_name = ref ? ref.split('/').last : index
-          nested = extract_attributes(schema, oneof_definition['properties'])
+          oneof_ref, oneof_definition = schema.dereference(oneof)
+          oneof_name = oneof_ref ? oneof_ref.split('/').last : index
+          nested = attribute_rows(schema, oneof_definition['properties'])
           nested.each do |attribute|
             attribute[0] = "#{key}/[#{oneof_name.upcase}].#{attribute[0]}"
           end
-          attributes.concat(nested)
+          rows.concat(nested)
         end
       end
 
       # just a regular attribute
       else
-        attributes << build_attribute(schema, key, value)
+        rows << (build_attribute(schema, key, value) << ref)
       end
+      if value.has_key?('type') && value['type'].include?('null') && (value.has_key?('items') || value.has_key?('properties'))
+        # Link a nullable container to its children's resource if they all agree.
+        resources = rows.map { |row| row.last && row.last.split("/")[0..2] }.uniq
+        parent_ref = resources.size == 1 && resources.first ? resources.first.join("/") : ref
+        attributes << (build_attribute(schema, key, value) << parent_ref)
+      end
+      attributes.concat(rows)
     end
-    attributes.map! { |key, type, description, example|
+    attributes.map! { |key, type, description, example, ref|
       if example.nil? && Prmd::DefaultExamples.key?(type)
         example = "`%s`" % Prmd::DefaultExamples[type].to_json
       end
-      [key, type, description, example]
+      [key, type, description, example, ref]
     }
-    return attributes.sort
+    attributes.sort_by(&:first)
   end
 
+  # Kept for resource templates that retrieve references separately.
   def extract_schemata_refs(schema, properties)
     ret = []
     properties.keys.sort.each do |key|
