@@ -1,6 +1,7 @@
 require_relative "../helpers"
 
 require "json_pointer"
+require "tmpdir"
 
 class InteragentRenderTest < Minitest::Test
   def test_render_for_valid_schema
@@ -29,6 +30,61 @@ class InteragentRenderTest < Minitest::Test
 
     assert_match(/\*\*options\/\[OPTION1\]\.type\*\*/, markdown)
     assert_match(/\*\*options\/\[OPTION2\]\.type\*\*/, markdown)
+  end
+
+  def test_sorted_nested_rows_keep_their_resource_links
+    pointer("#/definitions/app")["properties"] = {
+      "author" => {
+        "type" => ["object", "null"],
+        "properties" => {
+          "name" => { "$ref" => "#/definitions/config-var/definitions/name" },
+        },
+      },
+      "author-note" => { "type" => "string" },
+    }
+
+    markdown = render
+    assert_includes markdown, "| **[author](#resource-config-var)** |"
+    assert_includes markdown, "| **author-note** |"
+    assert_includes markdown, "| **[author:name](#resource-config-var)** |"
+  end
+
+  def test_union_array_rows_do_not_shift_the_following_resource_link
+    pointer("#/definitions/app")["properties"] = {
+      "options" => { "$ref" => "#/definitions/config-var/definitions/options" },
+      "version" => { "$ref" => "#/definitions/config-var/definitions/value" },
+    }
+
+    markdown = render
+    assert_includes markdown, "| **[options/[OPTION1].type](#resource-config-var)** |"
+    assert_includes markdown, "| **[options/[OPTION2].type](#resource-config-var)** |"
+    assert_includes markdown, "| **[version](#resource-config-var)** |"
+  end
+
+  def test_render_with_a_legacy_helper_override_after_a_bundled_render
+    render
+
+    pointer("#/definitions/app")["links"] = []
+    pointer("#/definitions/config-var")["links"] = []
+    # Override only the helper; all other templates come from the bundle.
+    Dir.mktmpdir do |template|
+      schemata = File.join(template, "schemata")
+      Dir.mkdir(schemata)
+      File.write(File.join(schemata, "helper.erb"), <<~ERB)
+        <%-
+          def extract_attributes(schema, properties)
+            [["legacy-name", "string", "Legacy description", "legacy example"]]
+          end
+
+          def extract_schemata_refs(schema, properties)
+            ["#/definitions/app/definitions/name"]
+          end
+        -%>
+      ERB
+
+      markdown = Prmd.render(Prmd::Schema.new(data), template: template)
+      assert_includes markdown, "| **[legacy-name](#resource-app)** | *string* | Legacy description | legacy example |"
+    end
   end
 
   def test_render_for_toc
