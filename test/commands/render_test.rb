@@ -100,6 +100,43 @@ class InteragentRenderTest < Minitest::Test
     assert_match(/\*\*mode\*\*.*\*\*one of:\*\*/, markdown)
   end
 
+  def test_curl_example_form_encodes_the_body_for_urlencoded_links
+    example = curl_example_for_link(
+      "method" => "POST",
+      "encType" => "application/x-www-form-urlencoded",
+      "schema" => {
+        "properties" => {
+          "name" => {"type" => ["string"], "example" => "Ann & Bob's"},
+          "admin" => {"type" => ["boolean"], "example" => false},
+          "note" => {"type" => ["null"], "example" => nil},
+          "tags" => {"type" => ["array"], "example" => ["a", "b"]},
+          "owner" => {"type" => ["object"], "example" => {"id" => 1}}
+        }
+      }
+    )
+
+    assert_equal <<~CURL, example
+      $ curl -n -X POST https://api.example.com/users \\
+        -d 'name=Ann+%26+Bob%27s' \\
+        -d 'admin=false' \\
+        -d 'tags[]=a' \\
+        -d 'tags[]=b' \\
+        -d 'owner[id]=1' \\
+        -H "Content-Type: application/x-www-form-urlencoded"
+    CURL
+  end
+
+  def test_curl_example_keeps_a_json_body_for_json_links
+    example = curl_example_for_link(
+      "method" => "POST",
+      "encType" => "application/json",
+      "schema" => {"properties" => {"name" => {"type" => ["string"], "example" => "Ann"}}}
+    )
+
+    assert_match "-d '{", example
+    assert_match '-H "Content-Type: application/json"', example
+  end
+
   private
 
   def data
@@ -253,6 +290,25 @@ class InteragentRenderTest < Minitest::Test
       },
       "type" => "object",
     }
+  end
+
+  def curl_example_for_link(link)
+    schema = Prmd::Schema.new(
+      "href" => "https://api.example.com",
+      "definitions" => {
+        "user" => {
+          "title" => "API - User",
+          "description" => "A user",
+          "links" => [link.merge("href" => "/users", "rel" => "create", "title" => "Create", "description" => "Create a user")],
+          "properties" => {}
+        }
+      },
+      "properties" => {"user" => {"$ref" => "#/definitions/user"}},
+      "links" => [{"href" => "https://api.example.com", "rel" => "self"}]
+    )
+    template = File.expand_path("../../lib/prmd/templates", __dir__)
+
+    Prmd.render(schema, template: template)[/#### Curl Example\n\n```bash\n(.*?)```/m, 1]
   end
 
   def pointer(path)
