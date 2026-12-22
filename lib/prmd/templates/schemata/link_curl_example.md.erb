@@ -11,9 +11,11 @@
         get_params << Prmd::UrlGenerator.new({schema: schema, link: link, options: options}).url_params
       end
     end
+    form = link['encType'] == 'application/x-www-form-urlencoded' && (data.nil? || data.is_a?(Hash))
     if link['method'].upcase != 'GET'
       options = options.dup
-      options[:http_header] = { 'Content-Type' => options[:content_type] }.merge(options[:http_header])
+      content_type = form ? link['encType'] : options[:content_type]
+      options[:http_header] = { 'Content-Type' => content_type }.merge(options[:http_header])
     end
   %>
 <%- if link['method'].upcase != 'GET' %>
@@ -21,7 +23,11 @@ $ curl -n -X <%= link['method'] %> <%= schema.href %><%= path -%><%- unless opti
 <%- else %>
 $ curl -n <%= schema.href %><%= path -%><%- unless options[:http_header].empty? %> \<%- end %>
 <%- end %>
-<%- if !data.nil? && link['method'].upcase != 'GET' %>
+<%- if form && !data.nil? && link['method'].upcase != 'GET' %>
+<%- Prmd::UrlGenerator::Generators::Default.form_params(data).each do |param| %>
+  -d '<%= param %>'<%- unless options[:http_header].empty? %> \<%- end %>
+<%- end %>
+<%- elsif !data.nil? && link['method'].upcase != 'GET' %>
   -d '<%= JSON.pretty_generate(data) %>'<%- unless options[:http_header].empty? %> \<%- end %>
 <%- elsif !get_params.empty? && link['method'].upcase == 'GET' %> -G \
   -d <%= get_params.join(" \\\n  -d ") %><%- unless options[:http_header].empty? %> \<%- end %>
