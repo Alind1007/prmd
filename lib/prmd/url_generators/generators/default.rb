@@ -17,6 +17,24 @@ module Prmd
           generate_params(data)
         end
 
+        # Key/value pairs for an x-www-form-urlencoded request body.
+        #
+        # @param [Object] value
+        # @param [String] key
+        # @return [Array<String>]
+        def self.form_params(value, key = nil)
+          case value
+          when Hash
+            value.flat_map { |k, v| form_params(v, key ? "#{key}[#{k}]" : k) }
+          when Array
+            value.flat_map { |v| form_params(v, "#{key}[]") }
+          when nil
+            []
+          else
+            ["#{key}=#{CGI.escape(value.to_s)}"]
+          end
+        end
+
         # @param [String] key
         # @param [String] prefix
         # @return [String]
