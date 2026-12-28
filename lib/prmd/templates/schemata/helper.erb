@@ -80,7 +80,7 @@
 
   def build_attribute(schema, key, value)
     description = value['description'] || ""
-    if value['default']
+    if value.key?('default')
       description += "<br/> **default:** `#{value['default'].to_json}`"
     end
 

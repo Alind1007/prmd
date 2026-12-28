@@ -312,6 +312,32 @@ class InteragentRenderTest < Minitest::Test
     assert_equal 2, row.scan('`"a\|b"`').length
   end
 
+  def test_render_for_explicit_defaults
+    properties = {
+      "disabled" => { "type" => "boolean", "default" => false },
+      "cleared" => { "type" => ["string", "null"], "default" => nil },
+      "enabled" => { "type" => "boolean", "default" => true },
+      "count" => { "type" => "integer", "default" => 0 },
+      "label" => { "type" => "string", "default" => "" },
+      "unspecified" => { "type" => "boolean" },
+    }
+    pointer("#/definitions/app")["properties"] = properties
+    pointer("#/definitions/app/links/0")["schema"] = { "properties" => properties }
+
+    markdown = render
+    properties.each do |name, property|
+      rows = markdown.lines.select { |line| line.start_with?("| **#{name}** |") }
+      assert_equal 2, rows.length
+      rows.each do |row|
+        if property.key?("default")
+          assert_includes row, "**default:** `#{property.fetch("default").to_json}`"
+        else
+          refute_includes row, "**default:**"
+        end
+      end
+    end
+  end
+
   def test_render_for_constant_fields
     properties = {
       "mode" => { "type" => "string", "enum" => ["other", "fixed"], "const" => "fixed" },
