@@ -19,9 +19,14 @@ module Prmd # :nodoc:
       # extension names are preceeded with a .
       # TODO. probably just remove the first .
       loader_name = name.gsub(".", "")
-      require "prmd/multi_loader/#{loader_name}"
+      path = "prmd/multi_loader/#{loader_name}"
+      require path
       true
-    rescue
+    rescue LoadError => error
+      raise unless error.path == path
+
+      false
+    rescue StandardError
       false
     end
 
